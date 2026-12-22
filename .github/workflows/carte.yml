@@ -1,0 +1,54 @@
+name: Mettre en ligne et effacer les cartes de plus de 3 h
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v7
+      - id: tri
+        name: Effacer les cartes expirees
+        run: |
+          depart=$(git rev-parse HEAD)
+          python3 - <<'PY' > efface.txt
+          import glob, os, struct, time
+          for f in glob.glob("*.carte"):
+              fin = struct.unpack(">d", (open(f, "rb").read(8) + bytes(8))[:8])[0] / 1000
+              if not time.time() < fin < time.time() + 4 * 3600:
+                  os.remove(f)
+                  print(f)
+          PY
+          n=$(wc -l < efface.txt); rm efface.txt
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          if [ "$n" -gt 0 ]; then
+            git config user.name "carte-de-noel"
+            git config user.email "actions@users.noreply.github.com"
+            git checkout -q --orphan propre
+            git add -A
+            git commit -qm "Site"
+            if ! git push -q --force-with-lease=main:$depart origin HEAD:main; then
+              git reset -q --soft $depart
+              git commit -qm "Carte effacee"
+              git push -q origin HEAD:main || true
+            fi
+          fi
+      - if: github.event_name != 'schedule' || steps.tri.outputs.n != '0'
+        uses: actions/configure-pages@v6
+      - if: github.event_name != 'schedule' || steps.tri.outputs.n != '0'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+      - if: github.event_name != 'schedule' || steps.tri.outputs.n != '0'
+        uses: actions/deploy-pages@v5
